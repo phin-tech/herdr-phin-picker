@@ -1,4 +1,4 @@
-# Read by app-release (https://git.phin.tech/sam/app-release): `just ship patch` bumps the version in every listed
+# Read by app-release (https://github.com/phin-tech/app-release): `just ship patch` bumps the version in every listed
 # mod's mod.json, commits and pushes, zips the mods with keys.json onto the download page (apps.phin.tech, where the
 # Phin Tech Store installs it from) and tags v<version>. install.sh's GitHub release is its own step.
 kind = "herdr-mod"

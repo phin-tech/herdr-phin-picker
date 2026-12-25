@@ -221,8 +221,7 @@ when you're done.
 ## Issues and contributing
 
 Report problems on [GitHub issues](https://github.com/phin-tech/herdr-phin-picker/issues).
-The GitHub repo is a read-only copy of the Forgejo source at
-[git.phin.tech](https://git.phin.tech/sam/herdr-phin-picker), so pull requests are off.
+Pull requests are off.
 
 ## Hacking on it
 

@@ -60,11 +60,10 @@ fails if the two versions differ.
 
 ### Releasing
 
-Forgejo is the source of truth, and GitHub is a replica with pull requests off, so
-push to Forgejo only. A release is the person's decision.
+GitHub is the source of truth. A release is the person's decision.
 
 1. Commit the version bump and Changelog, then tag it: `git tag -a v<version>`.
-2. Push the commit and tag to Forgejo, and wait for both to reach GitHub.
+2. Push the commit and tag to GitHub.
 3. Build the asset from the tag, so it can't contain `install.sh`:
    `git archive --format=tar --prefix=herdr-phin-picker-<version>/ v<version> mods keys.json | gzip -9n`.
 4. `gh release create v<version> <asset> --repo phin-tech/herdr-phin-picker --verify-tag`.
