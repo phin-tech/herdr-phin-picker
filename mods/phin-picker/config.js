@@ -26,60 +26,65 @@ export const MAX_DEPTH = 8;
 
 const isObject = (v) => typeof v === "object" && v !== null && !Array.isArray(v);
 
-export function parseConfig(text) {
-  let file = {};
-  let problem = null;
-  if (text) {
-    try {
-      file = JSON.parse(text);
-      if (!isObject(file)) throw new Error("expected an object");
-    } catch (e) {
-      file = {};
-      problem = `config.json: ${e.message}; using defaults`;
-    }
+const isText = (v) => typeof v === "string" && v !== "";
+const isBoolean = (v) => typeof v === "boolean";
+const isTextList = (v) => Array.isArray(v) && v.every(isText);
+const isFilledList = (v) => isTextList(v) && v.length > 0;
+
+function readFile(text) {
+  if (!text) return { file: {}, problem: null };
+  try {
+    const file = JSON.parse(text);
+    if (!isObject(file)) throw new Error("expected an object");
+    return { file, problem: null };
+  } catch (e) {
+    return { file: {}, problem: `config.json: ${e.message}; using defaults` };
   }
+}
+
+// Each agent is a program or a full command; `bad` collects the names of the rest.
+function parseAgents(agents, bad) {
+  const out = [];
+  for (const [name, value] of Object.entries(agents)) {
+    if (isText(value)) out.push({ name, run: [value] });
+    else if (isFilledList(value)) out.push({ name, run: value });
+    else bad.push(`agents.${name}`);
+  }
+  return out;
+}
+
+export function parseConfig(text) {
+  const { file, problem } = readFile(text);
   // A wrong type falls back to its default and says so, rather than breaking the picker.
   const bad = [];
-  const pick = (section, key, ok, fallback) => {
-    const value = isObject(file[section]) ? file[section][key] : undefined;
+  const check = (name, value, ok, fallback) => {
     if (value === undefined) return fallback;
     if (ok(value)) return value;
-    bad.push(`${section}.${key}`);
+    bad.push(name);
     return fallback;
   };
-  const strings = (v) => Array.isArray(v) && v.length > 0 && v.every((s) => typeof s === "string" && s);
-  const text_ = (v) => typeof v === "string" && v;
+  const pick = (section, key, ok, fallback) => check(`${section}.${key}`, isObject(file[section]) ? file[section][key] : undefined, ok, fallback);
 
-  const templates = pick("repos", "templates", strings, DEFAULTS.repos.templates);
+  const templates = pick("repos", "templates", isFilledList, DEFAULTS.repos.templates);
   const prompts = pick("agent", "prompts", isObject, {});
-  const roots = pick("projects", "roots", strings, null) ?? deriveRoots(templates);
-  const orgs = Array.isArray(file.orgs) && file.orgs.every((o) => typeof o === "string" && o) ? file.orgs : [];
-  if (file.orgs !== undefined && orgs.length !== file.orgs?.length) bad.push("orgs");
+  const roots = pick("projects", "roots", isFilledList, null) ?? deriveRoots(templates);
+  const orgs = check("orgs", file.orgs, isTextList, []);
   const depth = pick("projects", "depth", (v) => Number.isInteger(v) && v >= 1, DEFAULTS.projects.depth);
-  const argvOf = (v) => (typeof v === "string" && v ? [v] : strings(v) ? v : null);
-  const rawAgents = isObject(file.agents) ? file.agents : {};
-  if (file.agents !== undefined && !isObject(file.agents)) bad.push("agents");
-  const agents = Object.entries(rawAgents).flatMap(([name, value]) => {
-    const run = argvOf(value);
-    if (!run) bad.push(`agents.${name}`);
-    return run ? [{ name, run }] : [];
-  });
+  const agents = parseAgents(check("agents", file.agents, isObject, {}), bad);
   const cfg = {
     repos: { templates },
     orgs,
     agents,
     agent: {
-      enabled: pick("agent", "enabled", (v) => typeof v === "boolean", DEFAULTS.agent.enabled),
-      argv: pick("agent", "argv", strings, DEFAULTS.agent.argv),
+      enabled: pick("agent", "enabled", isBoolean, DEFAULTS.agent.enabled),
+      argv: pick("agent", "argv", isFilledList, DEFAULTS.agent.argv),
       prompts: { ...DEFAULTS.agent.prompts, ...prompts },
     },
-    projects: { roots, git_only: pick("projects", "git_only", (v) => typeof v === "boolean", true), depth: Math.min(depth, MAX_DEPTH) },
-    worktrees: { path: pick("worktrees", "path", text_, DEFAULTS.worktrees.path) },
-    debug: file.debug === true,
+    projects: { roots, git_only: pick("projects", "git_only", isBoolean, DEFAULTS.projects.git_only), depth: Math.min(depth, MAX_DEPTH) },
+    worktrees: { path: pick("worktrees", "path", isText, DEFAULTS.worktrees.path) },
+    debug: check("debug", file.debug, isBoolean, false),
   };
-  if (file.debug !== undefined && typeof file.debug !== "boolean") bad.push("debug");
-  if (bad.length) problem = `config.json: bad value for ${bad.join(", ")}; using defaults`;
-  return { ...cfg, problem };
+  return { ...cfg, problem: bad.length ? `config.json: bad value for ${bad.join(", ")}; using defaults` : problem };
 }
 
 // "~/src/{host}/{owner}/{repo}" means "~/src/*/*": the folders checkouts sit in.

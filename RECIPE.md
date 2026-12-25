@@ -138,6 +138,11 @@ Otherwise:
 
 Newest first. Each version is one that was pushed.
 
+### 0.4.5 (2026-11-03)
+
+- Nothing changes in the picker itself. From this version it's also published to
+  apps.phin.tech, so the Phin Tech Store can install it.
+
 ### 0.4.4 (2026-11-02)
 
 - Leaves `esc` to Herdr, so it closes the picker. The 0.4.3 tag bound it by mistake

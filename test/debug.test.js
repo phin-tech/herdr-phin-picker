@@ -11,7 +11,17 @@ const realExec = (cmd, args) => new Promise((resolve) => {
   execFile(cmd, args, (error, stdout, stderr) => resolve({ code: error ? error.code : 0, stdout, stderr }));
 });
 
-const settled = () => new Promise((resolve) => setTimeout(resolve, 150));
+// realExec, and a way to wait for every write it started.
+function trackedExec() {
+  const writes = [];
+  const exec = (...args) => {
+    const write = realExec(...args);
+    writes.push(write);
+    return write;
+  };
+  return { exec, settled: () => Promise.all(writes) };
+}
+
 const logIn = async () => join(await mkdtemp(join(tmpdir(), "picker-debug-")), "debug.log");
 
 test("debug is off unless it's exactly true", () => {
@@ -33,7 +43,8 @@ test("a line is sent before the note returns, ahead of any hang", () => {
 
 test("the log keeps every line, and is private", async () => {
   const path = await logIn();
-  const trace = createTrace(realExec, path);
+  const { exec, settled } = trackedExec();
+  const trace = createTrace(exec, path);
   for (let i = 0; i < 50; i++) trace.note(`line ${i}`);
   await settled();
   const lines = (await readFile(path, "utf8")).trim().split("\n");
@@ -44,7 +55,8 @@ test("the log keeps every line, and is private", async () => {
 test("a log past its limit keeps only the newest part", async () => {
   const path = await logIn();
   await writeFile(path, "x".repeat(1200000));
-  createTrace(realExec, path).note("newest");
+  const { exec, settled } = trackedExec();
+  createTrace(exec, path).note("newest");
   await settled();
   const text = await readFile(path, "utf8");
   assert.ok(text.length < 1000100);
@@ -52,11 +64,16 @@ test("a log past its limit keeps only the newest part", async () => {
 });
 
 test("a failing write never reaches the picker", async () => {
+  const unhandled = [];
+  const listen = (e) => unhandled.push(e);
+  process.on("unhandledRejection", listen);
   const trace = createTrace(() => Promise.reject(new Error("no sh")), "/log");
   trace.note("one");
-  await settled();
   trace.note("two");
-  await settled();
+  // Node reports an unhandled rejection before the next turn of the event loop.
+  await new Promise(setImmediate);
+  process.off("unhandledRejection", listen);
+  assert.deepEqual(unhandled, []);
 });
 
 test("timed notes a start, and how sync and async work ended", async () => {

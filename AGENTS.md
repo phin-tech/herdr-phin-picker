@@ -49,7 +49,7 @@ Done when all three pass, in this order:
    and look at it. Use `phin-worktrees` for the branch level, and
    `herdr-app status` for errors.
 
-`target.js`, `rows.js`, `config.js`, `prompts.js` and `providers.js` are pure. `lookup.js` and
+`target.js`, `rows.js`, `footer.js`, `config.js`, `prompts.js` and `providers.js` are pure. `lookup.js` and
 `actions.js` take the outside world as `io` and `ctx`. Keep new logic in these so
 Node can test it, and keep `main.js` to the UI.
 

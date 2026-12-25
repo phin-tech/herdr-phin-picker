@@ -64,24 +64,18 @@ export const openingKey = (paths, spaceRows, recent) => JSON.stringify([paths, s
 
 export const sameList = (a, b) => a.length === b.length && a.every((item, i) => item === b[i]);
 
-export function parseWorktrees(text) {
-  const out = [];
-  for (const block of text.split("\n\n")) {
-    const w = {};
-    for (const line of block.split("\n")) {
-      const at = line.indexOf(" ");
-      const key = at < 0 ? line : line.slice(0, at);
-      const value = at < 0 ? "" : line.slice(at + 1);
-      if (key === "worktree") w.path = value;
-      else if (key === "branch") w.branch = value.replace(/^refs\/heads\//, "");
-      else if (key === "bare") w.bare = true;
-      else if (key === "detached") w.detached = true;
-      else if (key === "prunable") w.prunable = true;
-    }
-    if (w.path) out.push(w);
+function parseWorktree(block) {
+  const w = {};
+  for (const line of block.split("\n")) {
+    const [, key, value] = line.match(/^([^ ]*) ?(.*)$/s);
+    if (key === "worktree") w.path = value;
+    else if (key === "branch") w.branch = value.replace(/^refs\/heads\//, "");
+    else if (["bare", "detached", "prunable"].includes(key)) w[key] = true;
   }
-  return out;
+  return w;
 }
+
+export const parseWorktrees = (text) => text.split("\n\n").map(parseWorktree).filter((w) => w.path);
 
 // Local before remote, alphabetical within each. A remote branch that exists
 // locally is the same branch, so only the local one is offered.
@@ -111,27 +105,26 @@ export function spaceLabel(repoName, branch) {
   return repoName.toLowerCase() === branch.toLowerCase() ? repoName : `${repoName}/${branch}`;
 }
 
+function worktreeRow(w, spaceId, home) {
+  const row = { kind: "worktree", label: worktreeLabel(w), path: w.path, branch: w.branch ?? "", detail: shortenHome(w.path, home) };
+  if (spaceId !== undefined) return { ...row, kind: "space", spaceId };
+  if (w.prunable) return { ...row, kind: "prunable", detail: "missing on disk — git worktree prune" };
+  return row;
+}
+
+const branchRow = (b, repo) => ({
+  kind: b.remote ? "remote_branch" : "branch", label: b.name, branch: b.name,
+  path: repo.root, detail: b.remote ? "origin — fetched on open" : "no worktree yet",
+});
+
 export function worktreeRows({ worktrees, branches, repo, spaces, panes, home }) {
   const bySpace = new Map([...spaceFolders(spaces, panes)].map(([id, folder]) => [folder, id]));
-  const rows = [];
-  const checkedOut = new Set();
-  for (const w of worktrees) {
-    if (w.bare) continue;
-    if (w.branch) checkedOut.add(w.branch);
-    const label = worktreeLabel(w);
-    const row = { kind: "worktree", label, path: w.path, branch: w.branch ?? "", detail: shortenHome(w.path, home) };
-    if (bySpace.has(w.path)) rows.push({ ...row, kind: "space", spaceId: bySpace.get(w.path) });
-    else if (w.prunable) rows.push({ ...row, kind: "prunable", detail: "missing on disk — git worktree prune" });
-    else rows.push(row);
-  }
-  for (const b of branches) {
-    if (checkedOut.has(b.name)) continue;
-    rows.push({
-      kind: b.remote ? "remote_branch" : "branch", label: b.name, branch: b.name,
-      path: repo.root, detail: b.remote ? "origin — fetched on open" : "no worktree yet",
-    });
-  }
-  return rows;
+  const usable = worktrees.filter((w) => !w.bare);
+  const checkedOut = new Set(usable.map((w) => w.branch));
+  return [
+    ...usable.map((w) => worktreeRow(w, bySpace.get(w.path), home)),
+    ...branches.filter((b) => !checkedOut.has(b.name)).map((b) => branchRow(b, repo)),
+  ];
 }
 
 export function newBranchRow(repo, name) {

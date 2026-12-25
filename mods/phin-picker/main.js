@@ -14,6 +14,7 @@ import { recordUse, scoreAt } from "./recent.js";
 import { configuredAgents, discover, findRepo, isPullRequest, listBranches, loadPrompts, lookupStacks, myOrgs, orgRepos, repoOf, runLong } from "./lookup.js";
 import { actionRows, mergeAgents, hasActions, hasExactBranch, linearBaseRows, newBranchRow, orgCompletions, orgPrefix, orgRow, orgRows, openingKey, openingRows, parseOrgQuery, parseQuery, projectRows, promptRows, rank, resolveLink, sameList, stackRows, worktreeRows } from "./rows.js";
 import { cloneRepo, openRow } from "./actions.js";
+import { footerText } from "./footer.js";
 
 const VISIBLE = 14;
 const BADGES = {
@@ -62,8 +63,10 @@ const FIRST_PAINT_MS = 20;
 // to type. A key can't be drawn while the script is busy.
 const REFRESH_AFTER_MS = 1000;
 
+const wait = (cx, ms) => new Promise((done) => cx.timer.after(ms, done));
+
 // Lets Herdr run between steps: it kills a script that holds on for half a second.
-const breathe = (cx) => new Promise((done) => cx.timer.after(1, done));
+const breathe = (cx) => wait(cx, 1);
 
 const PROVIDERS = "phin-picker.providers";
 const PROVIDED = "phin-picker.provided";
@@ -112,69 +115,82 @@ export default class Picker extends View {
     // Saved, so a prefix typed right away is recognised before the scan below ends.
     this.providers = shared(PROVIDERS) ?? [];
     this.provided = new Map();
-    cx.spawn(async (cx) => {
-      if (this.providers.length) await new Promise((done) => cx.timer.after(REFRESH_AFTER_MS, done));
-      const mods = `${appHome()}/mods`;
-      const names = (await io.readdir(mods).catch(() => [])).map((e) => e.name);
-      const found = await Promise.all(names.map(async (name) => parseProvider(name, await io.readText(`${mods}/${name}/mod.json`).catch(() => null))));
-      const providers = found.filter(Boolean);
-      if (JSON.stringify(providers) !== JSON.stringify(this.providers)) setShared(PROVIDERS, providers);
-      this.providers = providers;
-      if (matchProvider(this.input.value(), providers)) this.applyFilter(cx);
-    });
+    cx.spawn((cx) => this.findProviders(cx));
 
     const opening = props()?.start === "branches" ? null : shared(OPENING);
-    if (opening) {
-      this.cfg = opening.cfg;
-      this.spaceRows = projectRows({ spaces: spaces(), panes: panes(), paths: [], home: io.home, score: scorer() });
-      const all = openingRows(this.spaceRows, opening.rows);
-      this.levels = [{ kind: "projects", all, filter: "" }];
-      this.rows = all;
-    }
+    if (opening) this.showOpening(opening);
+    cx.spawn((cx) => this.open(opening, cx));
+  }
 
-    cx.spawn(async (cx) => {
-      // The work below holds the script, so the saved list has to land first.
-      if (opening) await new Promise((done) => cx.timer.after(FIRST_PAINT_MS, done));
-      this.cfg = parseConfig(await readTextFile(`${io.home}/${CONFIG_PATH}`).catch(() => null));
-      this.problem = this.cfg.problem;
-      if (this.cfg.debug) this.startTrace(cx);
-      try {
-        if (props().start === "branches") {
-          const folder = focused()?.cwd;
-          if (!folder) throw new Error("no terminal in focus to take a repository from");
-          if (spaces().find((s) => s.active)?.machine) throw new Error("this Space is on another machine, and the picker only works here");
-          await this.pushRepo(folder, true);
-        } else {
-          // Last time's list now, then a fresh scan behind it, so opening is instant.
-          const cached = shared(PATHS);
-          if (opening) await new Promise((done) => cx.timer.after(REFRESH_AFTER_MS, done));
-          else if (cached) {
-            this.showProjects(cached);
-            this.refilterKeepingRow(cx);
-          }
-          const paths = await timed(note, "discovering projects", () => discover(io, this.cfg.projects), (found) => `${found.length} found in`);
-          if (!cached || !sameList(cached, paths)) setShared(PATHS, paths);
-          const key = openingKey(paths, this.spaceRows ?? [], recent());
-          const changed = opening?.key !== key || JSON.stringify(opening.cfg) !== JSON.stringify(this.cfg);
-          // Past this list, or on the way, a rebuild only gets in the way. The next opening does it.
-          if (changed && this.levels.length <= 1 && !this.steps) {
-            await breathe(cx);
-            this.showProjects(paths);
-            await breathe(cx);
-            this.refilterKeepingRow(cx);
-            await breathe(cx);
-            this.saveOpening(key);
-            await breathe(cx);
-          }
-          this.preload();
-        }
-      } catch (e) {
-        note(`opening failed: ${e.message}`);
-        this.problem = e.message;
-      }
-      if (this.level?.kind === "projects") cx.notify();
-      else this.applyFilter(cx);
-    });
+  async findProviders(cx) {
+    if (this.providers.length) await wait(cx, REFRESH_AFTER_MS);
+    const mods = `${appHome()}/mods`;
+    const names = (await io.readdir(mods).catch(() => [])).map((e) => e.name);
+    const found = await Promise.all(names.map(async (name) => parseProvider(name, await io.readText(`${mods}/${name}/mod.json`).catch(() => null))));
+    const providers = found.filter(Boolean);
+    if (JSON.stringify(providers) !== JSON.stringify(this.providers)) setShared(PROVIDERS, providers);
+    this.providers = providers;
+    if (matchProvider(this.input.value(), providers)) this.applyFilter(cx);
+  }
+
+  // What the last opening ended with, before anything is read.
+  showOpening(opening) {
+    this.cfg = opening.cfg;
+    this.spaceRows = projectRows({ spaces: spaces(), panes: panes(), paths: [], home: io.home, score: scorer() });
+    const all = openingRows(this.spaceRows, opening.rows);
+    this.levels = [{ kind: "projects", all, filter: "" }];
+    this.rows = all;
+  }
+
+  async open(opening, cx) {
+    // The work below holds the script, so the saved list has to land first.
+    if (opening) await wait(cx, FIRST_PAINT_MS);
+    this.cfg = parseConfig(await readTextFile(`${io.home}/${CONFIG_PATH}`).catch(() => null));
+    this.problem = this.cfg.problem;
+    if (this.cfg.debug) this.startTrace(cx);
+    try {
+      if (props().start === "branches") await this.openFocusedRepo();
+      else await this.openProjects(opening, cx);
+    } catch (e) {
+      note(`opening failed: ${e.message}`);
+      this.problem = e.message;
+    }
+    if (this.level?.kind === "projects") cx.notify();
+    else this.applyFilter(cx);
+  }
+
+  async openFocusedRepo() {
+    const folder = focused()?.cwd;
+    if (!folder) throw new Error("no terminal in focus to take a repository from");
+    if (spaces().find((s) => s.active)?.machine) throw new Error("this Space is on another machine, and the picker only works here");
+    await this.pushRepo(folder, true);
+  }
+
+  // Last time's list now, then a fresh scan behind it, so opening is instant.
+  async openProjects(opening, cx) {
+    const cached = shared(PATHS);
+    if (opening) await wait(cx, REFRESH_AFTER_MS);
+    else if (cached) {
+      this.showProjects(cached);
+      this.refilterKeepingRow(cx);
+    }
+    const paths = await timed(note, "discovering projects", () => discover(io, this.cfg.projects), (found) => `${found.length} found in`);
+    if (!cached || !sameList(cached, paths)) setShared(PATHS, paths);
+    const key = openingKey(paths, this.spaceRows ?? [], recent());
+    const changed = opening?.key !== key || JSON.stringify(opening.cfg) !== JSON.stringify(this.cfg);
+    // Past this list, or on the way, a rebuild only gets in the way. The next opening does it.
+    if (changed && this.levels.length <= 1 && !this.steps) await this.rebuildProjects(paths, key, cx);
+    this.preload();
+  }
+
+  async rebuildProjects(paths, key, cx) {
+    await breathe(cx);
+    this.showProjects(paths);
+    await breathe(cx);
+    this.refilterKeepingRow(cx);
+    await breathe(cx);
+    this.saveOpening(key);
+    await breathe(cx);
   }
 
   // A gap in the timer means script code was stuck, not a command. The timer
@@ -354,50 +370,61 @@ export default class Picker extends View {
     this.at = 0;
     this.problem = this.notice ?? this.cfg?.problem ?? null;
     this.notice = null;
-    const prefix = level.kind === "projects" ? orgPrefix(query) : null;
+    if (level.kind === "projects" && this.showOrgs(query, cx)) return cx.notify();
+
+    // The box holds a prompt or a prompt's name on these levels, never a link.
+    const t = level.kind === "actions" || level.kind === "prompts" ? parse("") : parseQuery(query, level.kind === "projects");
+    const lookup = this.lookupFor(t);
+    if (lookup) this.showWhenFound(query, lookup, cx);
+    else {
+      const link = resolveLink(spaces(), t, null, io.home);
+      this.rows = link ? [link] : this.matching(level, query);
+    }
+    cx.notify();
+  }
+
+  // "org:" completes your orgs and "acme/" names one. False when it's neither.
+  showOrgs(query, cx) {
+    const prefix = orgPrefix(query);
     if (prefix !== null) {
       this.rows = orgCompletions(prefix, orgCache(MY_ORGS)?.repos ?? [], orgCache, Date.now());
       this.loadMyOrgs(cx);
-      return cx.notify();
+      return true;
     }
-    const org = level.kind === "projects" ? parseOrgQuery(query) : null;
-    if (org) {
-      this.rows = [orgRow(org, orgCache(org), Date.now())];
-      return cx.notify();
-    }
-    const t = level.kind === "actions" || level.kind === "prompts" ? parse("") : parseQuery(query, level.kind === "projects");
-    if (t.kind === "github_repo") {
-      this.rows = [];
-      cx.spawn(async (cx) => {
-        const row = resolveLink(spaces(), t, await findRepo(io, this.cfg, t), io.home, panes());
-        if (this.input.value().trim() === query) this.rows = [row];
-        cx.notify();
-      });
-      return cx.notify();
-    }
-    if (t.kind === "github_ref") {
-      this.rows = [];
-      cx.spawn(async (cx) => {
-        try {
-          const row = resolveLink(spaces(), resolveRef(t, await isPullRequest(io, t)), null, io.home);
-          if (this.input.value().trim() === query) this.rows = [row];
-        } catch (e) {
-          if (this.input.value().trim() === query) this.problem = e.message;
-        }
-        cx.notify();
-      });
-      return cx.notify();
-    }
-    const link = resolveLink(spaces(), t, null, io.home);
+    const org = parseOrgQuery(query);
+    if (org) this.rows = [orgRow(org, orgCache(org), Date.now())];
+    return !!org;
+  }
+
+  // How to get the row for a reference that only the disk or GitHub can settle, or null.
+  lookupFor(t) {
+    if (t.kind === "github_repo") return async () => resolveLink(spaces(), t, await findRepo(io, this.cfg, t), io.home, panes());
+    if (t.kind === "github_ref") return async () => resolveLink(spaces(), resolveRef(t, await isPullRequest(io, t)), null, io.home);
+    return null;
+  }
+
+  // An answer that lands after you've typed something else is dropped.
+  showWhenFound(query, lookup, cx) {
+    this.rows = [];
+    const current = () => this.input.value().trim() === query;
+    cx.spawn(async (cx) => {
+      try {
+        const row = await lookup();
+        if (current()) this.rows = [row];
+      } catch (e) {
+        if (current()) this.problem = e.message;
+      }
+      cx.notify();
+    });
+  }
+
+  matching(level, query) {
+    if (!query) return level.all;
     // At the action level the box holds a prompt, which only an agent can take.
-    if (level.kind === "actions") this.rows = query ? level.all.filter((r) => r.argv) : level.all;
-    else if (link) this.rows = [link];
-    else if (!query) this.rows = level.all;
-    else {
-      this.rows = timed(note, `filtering ${level.all.length} rows`, () => rank(query, level.all));
-      if (level.kind === "branches" && !this.ticket && !hasExactBranch(level.all, query)) this.rows = [...this.rows, newBranchRow(level.repo, query)];
-    }
-    cx.notify();
+    if (level.kind === "actions") return level.all.filter((r) => r.argv);
+    const rows = timed(note, `filtering ${level.all.length} rows`, () => rank(query, level.all));
+    const isNew = level.kind === "branches" && !this.ticket && !hasExactBranch(level.all, query);
+    return isNew ? [...rows, newBranchRow(level.repo, query)] : rows;
   }
 
   // Runs slow work with a checklist on screen. A failed step stays there with why.
@@ -442,31 +469,36 @@ export default class Picker extends View {
   }
 
   submit(cx) {
-    const chosen = this.rows[this.at];
-    if (chosen?.kind === "provider") return chosen.needs ? this.openActions(chosen, cx) : this.runAction(chosen.actions[0], "", cx);
-    if (chosen?.kind === "provider_action") {
-      const text = this.input.value().trim();
-      if (this.level.task.needs && !text) {
-        this.problem = `${this.level.task.label} needs: ${this.level.task.args}`;
-        return cx.notify();
-      }
-      return this.runAction(chosen, text, cx);
-    }
-    this.noteChoice("enter");
     const row = this.rows[this.at];
+    if (row?.kind === "provider") return row.needs ? this.openActions(row, cx) : this.runAction(row.actions[0], "", cx);
+    if (row?.kind === "provider_action") return this.submitAction(row, cx);
+    this.noteChoice("enter");
     if (!row || this.steps) return;
     // A ticket names no repository, so the next pick is the repository.
     if (row.kind === "link" && row.target.kind === "linear") return this.takeTicket(row, cx);
     if (row.kind === "stack" || row.kind === "org" || (this.ticket && this.level.kind === "projects")) return this.descend(cx);
     const defaultAgent = this.cfg.agent.enabled ? this.cfg.agent.argv : null;
     const picked = row.row ?? row;
-    const prompt = row.kind === "prompt" ? row.text : row.kind === "action" ? this.input.value().trim() : "";
     this.busy(cx, async (ctx) => {
       await openRow(ctx, picked, this.level.repo);
       const repoPath = this.level.repo?.root ?? picked.path;
       if (repoPath) used(repoPath);
       return true;
-    }, row.row ? { argv: row.argv, prompt } : { argv: defaultAgent });
+    }, row.row ? { argv: row.argv, prompt: this.promptFor(row) } : { argv: defaultAgent });
+  }
+
+  // A saved prompt's text, or what's typed in the box beside an agent.
+  promptFor(row) {
+    if (row.kind === "prompt") return row.text;
+    return row.kind === "action" ? this.input.value().trim() : "";
+  }
+
+  submitAction(action, cx) {
+    const text = this.input.value().trim();
+    const { needs, label, args } = this.level.task;
+    if (!needs || text) return this.runAction(action, text, cx);
+    this.problem = `${label} needs: ${args}`;
+    cx.notify();
   }
 
   takeTicket(row, cx) {
@@ -485,33 +517,38 @@ export default class Picker extends View {
     if (this.level.kind === "prompts") return;
     if (row.kind === "stack") return this.pushActions(row, cx);
     if (row.kind === "org") return this.pushOrg(row.org, cx);
-    if (this.level.kind === "actions") {
-      if (!row.argv) return;
-      return this.busy(cx, async (ctx) => {
-        const prompts = promptsFor(row.row, await ctx.step("Loading prompts", () => loadPrompts(io)));
-        this.levels.push({ kind: "prompts", name: row.label, repo: this.level.repo, all: promptRows(row, prompts), filter: "" });
-        this.input.set_value("");
-        return false;
-      });
-    }
-    const repoRow = row.kind === "project" || row.kind === "space";
-    if (["projects", "org"].includes(this.level.kind) && row.kind === "clone") {
-      return this.busy(cx, async (ctx) => {
-        const dest = await cloneRepo(ctx, row.target);
-        await this.pushRepo(dest);
-        this.input.set_value("");
-        return false;
-      });
-    }
-    if (["projects", "org"].includes(this.level.kind) && repoRow) {
-      if (!row.path) return;
-      return this.busy(cx, async (ctx) => {
-        await ctx.step(`Reading ${row.label}`, () => this.pushRepo(row.path));
-        this.input.set_value("");
-        return false;
-      });
+    if (this.level.kind === "actions") return row.argv ? this.pushPrompts(row, cx) : undefined;
+    if (["projects", "org"].includes(this.level.kind)) {
+      if (row.kind === "clone") return this.pushClone(row, cx);
+      if (row.kind === "project" || row.kind === "space") return row.path ? this.pushFolder(row, cx) : undefined;
     }
     if (hasActions(row)) this.pushActions(row, cx);
+  }
+
+  pushPrompts(row, cx) {
+    this.busy(cx, async (ctx) => {
+      const prompts = promptsFor(row.row, await ctx.step("Loading prompts", () => loadPrompts(io)));
+      this.levels.push({ kind: "prompts", name: row.label, repo: this.level.repo, all: promptRows(row, prompts), filter: "" });
+      this.input.set_value("");
+      return false;
+    });
+  }
+
+  pushClone(row, cx) {
+    this.busy(cx, async (ctx) => {
+      const dest = await cloneRepo(ctx, row.target);
+      await this.pushRepo(dest);
+      this.input.set_value("");
+      return false;
+    });
+  }
+
+  pushFolder(row, cx) {
+    this.busy(cx, async (ctx) => {
+      await ctx.step(`Reading ${row.label}`, () => this.pushRepo(row.path));
+      this.input.set_value("");
+      return false;
+    });
   }
 
   // Your orgs for completing "org:", once per opening unless forced. Only names,
@@ -589,14 +626,7 @@ export default class Picker extends View {
   }
 
   footer() {
-    const row = this.rows[this.at];
-    const kind = this.level?.kind;
-    const repoRow = (kind === "projects" || kind === "org") && (row?.kind === "clone" || ((row?.kind === "project" || row?.kind === "space") && row.path));
-    const tab = repoRow ? "⇥ branches" : row?.kind === "stack" ? "⇥ choose" : row?.kind === "org" ? "⇥ search" : kind === "actions" ? (row?.argv ? "⇥ saved prompts" : null) : row && kind !== "prompts" && hasActions(row) ? "⇥ actions" : null;
-    if (row?.kind === "provider") return `${row.needs ? "↵ add arguments" : "↵ run"}   ⇥ options   esc close`;
-    if (row?.kind === "provider_action") return "↵ run · type arguments first   esc back";
-    const parts = [kind === "actions" ? "↵ do it · type a prompt for the agent" : "↵ open", tab, kind === "branches" || kind === "org" ? "⌃R fetch" : null, "esc back", this.cfg?.debug ? "debug log on" : null];
-    return parts.filter(Boolean).join("   ");
+    return footerText({ row: this.rows[this.at], level: this.level?.kind, debug: this.cfg?.debug });
   }
 
   title() {

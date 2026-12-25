@@ -30,6 +30,31 @@ async function childDirs(io, path) {
   return checked.filter(Boolean);
 }
 
+// The folder and everything under it, for "**". Capped because childDirs follows
+// symlinks, and one can point back up.
+async function selfAndBelow(io, dir) {
+  const found = [];
+  const stack = [[dir, 0]];
+  while (stack.length) {
+    const [at, depth] = stack.pop();
+    found.push(at);
+    if (depth >= MAX_DEPTH) continue;
+    for (const child of await childDirs(io, at)) stack.push([child, depth + 1]);
+  }
+  return found;
+}
+
+// The folders one segment of a pattern leads to from `dir`.
+async function expandSegment(io, dir, segment) {
+  if (segment === "**") return selfAndBelow(io, dir);
+  if (hasMeta(segment)) {
+    const re = globRegex(segment);
+    return (await childDirs(io, dir)).filter((c) => re.test(c.split("/").pop()));
+  }
+  const joined = `${dir.replace(/\/$/, "")}/${segment}`;
+  return (await io.exists(`${joined}/.`)) ? [joined] : [];
+}
+
 async function expandRoot(io, root) {
   const pattern = expandHome(root.trim(), io.home);
   if (!pattern) return [];
@@ -43,24 +68,8 @@ async function expandRoot(io, root) {
   let current = [base];
   for (const segment of segments.slice(firstGlob).filter(Boolean)) {
     const next = [];
-    for (const dir of current) {
-      if (segment === "**") {
-        // Capped because childDirs follows symlinks, and one can point back up.
-        for (const stack = [[dir, 0]]; stack.length; ) {
-          const [at, depth] = stack.pop();
-          next.push(at);
-          if (depth < MAX_DEPTH) for (const c of await childDirs(io, at)) stack.push([c, depth + 1]);
-        }
-      } else if (hasMeta(segment)) {
-        const re = globRegex(segment);
-        for (const c of await childDirs(io, dir)) if (re.test(c.split("/").pop())) next.push(c);
-      } else {
-        const joined = `${dir.replace(/\/$/, "")}/${segment}`;
-        if (await io.exists(`${joined}/.`)) next.push(joined);
-      }
-    }
+    for (const dir of current) for (const found of await expandSegment(io, dir, segment)) next.push(found);
     current = next;
-    if (!current.length) break;
   }
   return current;
 }

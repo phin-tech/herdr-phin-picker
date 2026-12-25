@@ -30,7 +30,7 @@ test("orgs start empty, and a bad list falls back", () => {
   assert.deepEqual(parseConfig('{"orgs":["a","b"]}').orgs, ["a", "b"]);
   const bad = parseConfig('{"orgs":"a"}');
   assert.deepEqual(bad.orgs, []);
-  for (const v of ["null", "3", "[1]"]) assert.match(parseConfig(`{"orgs":${v}}`).problem, /orgs/, v);
+  for (const v of ["null", "3", "[1]", "\"\""]) assert.match(parseConfig(`{"orgs":${v}}`).problem, /orgs/, v);
 });
 
 test("agents take a path or a full command, and bad ones are named", () => {

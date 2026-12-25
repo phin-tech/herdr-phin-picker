@@ -14,6 +14,19 @@ export function parseNativeStack(text) {
   return [...nodes].sort((a, b) => a.position - b.position).map((n) => layerOf(n.pullRequest, false));
 }
 
+// The PRs under `target` and then itself, bottom-first. Stops if they loop.
+function chainBelow(target, byHead) {
+  const seen = new Set([target.number]);
+  const chain = [target];
+  let parent = byHead.get(target.baseRefName);
+  while (parent && !seen.has(parent.number)) {
+    seen.add(parent.number);
+    chain.unshift(parent);
+    parent = byHead.get(parent.baseRefName);
+  }
+  return chain;
+}
+
 // The walk, for stacks gh stack didn't make: open PRs whose base is another's
 // head. Down has one answer; up can fork, so it yields a chain per tip.
 // `prs` is gh pr list's JSON. Every chain contains `number`, bottom-first.
@@ -31,15 +44,8 @@ export function walkStacks(prs, number) {
     byBase.set(p.baseRefName, [...(byBase.get(p.baseRefName) ?? []), p]);
   }
 
-  const seen = new Set([number]);
-  const down = [target];
-  for (let at = target; ; ) {
-    const parent = byHead.get(at.baseRefName);
-    if (!parent || seen.has(parent.number)) break;
-    seen.add(parent.number);
-    down.unshift(parent);
-    at = parent;
-  }
+  const down = chainBelow(target, byHead);
+  const seen = new Set(down.map((p) => p.number));
 
   const chains = [];
   const up = (pr, chain, visited) => {
