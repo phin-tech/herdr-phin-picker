@@ -56,14 +56,15 @@ Node can test it, and keep `main.js` to the UI.
 Every release bumps `version` in `mods/phin-picker/mod.json` and adds an entry to the
 Changelog in `RECIPE.md`, since that's what installed copies update from. Say
 under **You need to** anything a person or their agent must do by hand. `npm test`
-fails if the two versions differ.
+fails if the version has no entry.
 
 ### Releasing
 
 GitHub is the source of truth. A release is the person's decision.
 
-1. Commit the version bump and Changelog, then tag it: `git tag -a v<version>`.
-2. Push the commit and tag to GitHub.
+1. Add the new version's Changelog entry, and get it onto `main` on GitHub.
+2. On `main`, `just ship patch` (or `minor`, `major`). It bumps both mods, commits, pushes
+   to `origin`, publishes to apps.phin.tech and tags. `--dry-run` shows what it would do.
 3. Build the asset from the tag, so it can't contain `install.sh`:
    `git archive --format=tar --prefix=herdr-phin-picker-<version>/ v<version> mods keys.json | gzip -9n`.
 4. `gh release create v<version> <asset> --repo phin-tech/herdr-phin-picker --verify-tag`.

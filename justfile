@@ -17,9 +17,11 @@ release-check:
 doctor:
     {{release_tool}} doctor
 
-# Bump (patch, minor or major), commit, push, put the zip on apps.phin.tech and tag. Takes --dry-run
+# Bump (patch, minor or major), commit, push, put the zip on apps.phin.tech and tag. Takes --dry-run.
+# Needs the new version's Changelog entry on main first
 [positional-arguments]
-ship part *args:
+ship part *args: test
+    node scripts/changelog.js "$1"
     {{release_tool}} ship "$@"
 
 # Run app-release directly
