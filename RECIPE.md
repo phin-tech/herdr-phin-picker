@@ -138,6 +138,12 @@ Otherwise:
 
 Newest first. Each version is one that was pushed.
 
+### 0.4.6 (2026-12-25)
+
+- An empty string for `orgs` in `config.json` now shows the ⚠ line, like any other bad
+  value. It used to be ignored without a word.
+- The code is split into smaller pieces, with nothing else changed in how it works.
+
 ### 0.4.5 (2026-11-03)
 
 - Nothing changes in the picker itself. From this version it's also published to
