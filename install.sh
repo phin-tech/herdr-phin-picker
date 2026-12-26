@@ -15,8 +15,8 @@
 
 set -eu
 
-VERSION=0.4.4
-SHA256=85f3dd05b0b7da3010f2bd20d6eac8af5093584f27820f41014ac98de47ed815
+VERSION=0.4.6
+SHA256=af94dddee782b7c6875d2724785a0cae02db34e665dbda38827fbfcbdc8fc7cf
 REPO_URL=https://github.com/phin-tech/herdr-phin-picker
 TARBALL=$REPO_URL/releases/download/v$VERSION/herdr-phin-picker-$VERSION.tar.gz
 MOD_NAMES="phin-picker phin-worktrees"
